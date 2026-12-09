@@ -62,13 +62,18 @@ go build -o openport-exporter ./cmd
 ./openport-exporter
 ```
 
-> **Scan mode:** TCP **SYN** is default (fast/low-overhead) and **requires `CAP_NET_RAW`**.
+> **Scan mode:** TCP **SYN** is default (fast/low-overhead). SYN and UDP scans open raw sockets in the
+> `nmap` process, so `nmap` needs **`CAP_NET_RAW`**: run as root, or give `nmap` the capability
+> (`setcap cap_net_raw+eip "$(command -v nmap)"`, or `AmbientCapabilities=CAP_NET_RAW` under systemd as the
+> packaged unit does). The exporter passes `--privileged` to `nmap` for these scans.
 > Set `use_syn_scan: false` to use `connect()` scans (no capability needed, but slower/noisier).
 
 ### Docker
 
 ```bash
-# Non-root + CAP_NET_RAW recommended for SYN
+# Runs as non-root; the image grants CAP_NET_RAW to nmap through a file capability.
+# Keep NET_RAW available (Docker's default) and do not use --security-opt no-new-privileges:
+# it makes the kernel ignore file capabilities, so SYN/UDP scans fail.
 docker run --rm -p 9919:9919 \
   --cap-add=NET_RAW \
   -v $PWD/config.yaml:/config.yaml:ro \
@@ -369,7 +374,8 @@ Endpoints:
 
 * `POST /v1/tasks/{id}/cancel` → best‑effort cancel; `200` on success, `400` otherwise.
 
-* `GET /v1/tasks?state=pending|running|done&limit=N` → compact listing.
+* `GET /v1/tasks?state=pending|running|succeeded|failed|cancelled&limit=N` → compact listing.
+  Omit `state` to list every task; an unknown state returns an empty list.
 
 **Notes**
 
@@ -470,8 +476,12 @@ scrape_configs:
 
 * **Least privilege**
 
-  * SYN scans (`use_syn_scan: true`) require `CAP_NET_RAW`. Run the container **as non‑root** with **only** `NET_RAW`.
-  * With `use_syn_scan: false`, no special capability is needed.
+  * SYN and UDP scans require `CAP_NET_RAW` in the `nmap` process. The container image runs **as non‑root** and
+    carries `cap_net_raw+eip` on `/usr/bin/nmap` only; the exporter binary has no capability.
+  * Keep `NET_RAW` in the container's capability set (for example `drop: ["ALL"]` plus `add: ["NET_RAW"]`). Without
+    it the kernel refuses to execute the capability-bearing `nmap`, so every scan fails, including `connect()` scans.
+  * `no_new_privileges` (Kubernetes `allowPrivilegeEscalation: false`) disables file capabilities. With a non‑root
+    user, SYN/UDP scans then fail; use `connect()` scans, or run as root with only `NET_RAW`.
 * **Network policy**
 
   * Enforce **egress** policies limiting scan destinations to the intended CIDRs.
@@ -509,7 +519,10 @@ scrape_configs:
 
 ### Troubleshooting
 
-* **Permission errors** with SYN → grant `CAP_NET_RAW` (or use `connect()` scans).
+* **SYN/UDP scans fail with `exit status 1`** → `nmap` lacks `CAP_NET_RAW`. Check the capability setup above,
+  including `no_new_privileges`, or use `connect()` scans.
+* **`fork/exec /usr/bin/nmap: operation not permitted`** (container) → `NET_RAW` is missing from the container's
+  capability set.
 * **Slow scans** → narrow port ranges; tune `min_rate`, `max_retries`, `host_timeout`.
 * **Config reload failed** → check file permissions/YAML; invalid configs are rejected and the current config remains active.
 * **“Queue full” (429)** → increase `scheduler.task_queue_size`, reduce fan‑out (`max_cidr_size`), or provision more workers; for API, consider priorities and `max_concurrent`.
