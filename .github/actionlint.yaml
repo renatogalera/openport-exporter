@@ -1,0 +1,6 @@
+# actionlint v1.7.12 predates the GitHub-hosted ubuntu-26.04 runner, so its
+# built-in label list does not include it yet. Declare it here to keep the
+# runner-label check green; drop this once actionlint ships the label.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
