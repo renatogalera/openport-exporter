@@ -45,11 +45,15 @@ WORKDIR /app/
 # Copy the binary from the build stage
 COPY --from=builder /app/openport-exporter .
 
-# Create non-root user and grant only CAP_NET_RAW on the binary
+# Create the non-root user. SYN and UDP scans open raw sockets inside the nmap
+# child process, so CAP_NET_RAW goes on nmap (the exporter passes --privileged
+# for those scans); the exporter binary itself needs no capability. The
+# container must keep NET_RAW in its capability set (Docker's default).
 RUN useradd -r -u 10001 -g root openport \
-    && setcap cap_net_raw+eip /app/openport-exporter
+    && setcap cap_net_raw+eip /usr/bin/nmap
 
-USER openport
+# Numeric UID so Kubernetes can verify runAsNonRoot.
+USER 10001
 
 # Expose the port the application will use
 EXPOSE $PORT
