@@ -46,7 +46,7 @@ See [`values.yaml`](./values.yaml) for the full set. Key options:
 | `metrics.path`             | `/metrics`   | Metrics path (also injected into `METRICS_PATH`)       |
 | `service.type`             | `ClusterIP`  | Service type                                           |
 | `service.port`             | `9919`       | Service port (can differ from `listenPort` if desired) |
-| `containerSecurityContext` | `{}`         | Add `NET_RAW` for SYN scans                            |
+| `containerSecurityContext` | `{}`         | Keep `NET_RAW` available (see Security below)          |
 | `serviceMonitor.enabled`   | `false`      | Create a `ServiceMonitor`                              |
 | `config`                   | *(see file)* | Exporter configuration, mounted at `/app/config.yaml`  |
 
@@ -92,17 +92,35 @@ them valid for API-only scans. `series_budget` applies independently to each pod
 
 ### Security (NET\_RAW for SYN)
 
-SYN scans (`use_syn_scan: true`) need `CAP_NET_RAW`:
+SYN and UDP scans need `CAP_NET_RAW` in the `nmap` process. The image runs as
+non-root (uid 10001) and grants the capability to `/usr/bin/nmap` through a
+file capability. Keep `NET_RAW` in the container's capability set:
+
+```yaml
+containerSecurityContext:
+  runAsNonRoot: true
+  capabilities:
+    drop: ["ALL"]
+    add: ["NET_RAW"]
+```
+
+Keep `NET_RAW` even for `connect()` scans (`use_syn_scan: false`): without it
+the kernel refuses to execute the capability-bearing `nmap`.
+
+Do not set `allowPrivilegeEscalation: false` with a non-root user if you need
+SYN/UDP scans. It sets `no_new_privs`, which makes the kernel ignore file
+capabilities, so those scans fail. If your policy requires it, either use
+`connect()` scans or run as root with only `NET_RAW`:
 
 ```yaml
 containerSecurityContext:
   allowPrivilegeEscalation: false
-  runAsNonRoot: true
+  runAsUser: 0
+  runAsNonRoot: false
   capabilities:
+    drop: ["ALL"]
     add: ["NET_RAW"]
 ```
-
-If you switch to `connect()` (`use_syn_scan: false`), remove `NET_RAW`.
 
 ### Ingress
 

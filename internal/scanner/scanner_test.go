@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os/exec"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -591,6 +592,59 @@ func TestCreateNmapScanner_TCPAndUDP_DoNotError(t *testing.T) {
 	}, cfg, ctx)
 	if err != nil || s2 == nil {
 		t.Fatalf("udp scanner build failed: %v", err)
+	}
+}
+
+func TestNmapScanOptions_PrivilegedOnlyForRawSocketScans(t *testing.T) {
+	synOff := false
+	cases := []struct {
+		name           string
+		protocol       string
+		cfg            *cfgpkg.Config
+		wantScan       string
+		wantPrivileged bool
+	}{
+		{
+			name:           "tcp default is SYN",
+			protocol:       "tcp",
+			cfg:            &cfgpkg.Config{},
+			wantScan:       "-sS",
+			wantPrivileged: true,
+		},
+		{
+			name:     "tcp connect",
+			protocol: "tcp",
+			cfg:      &cfgpkg.Config{Scanning: cfgpkg.ScanningConfig{UseSYNScan: &synOff}},
+			wantScan: "-sT",
+		},
+		{name: "udp task", protocol: "udp", cfg: &cfgpkg.Config{}, wantScan: "-sU", wantPrivileged: true},
+		{
+			name:           "global udp_scan overrides tcp task",
+			protocol:       "tcp",
+			cfg:            &cfgpkg.Config{Scanning: cfgpkg.ScanningConfig{UDPScan: true}},
+			wantScan:       "-sU",
+			wantPrivileged: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := nmapScanOptions(
+				ScanTask{Target: "192.0.2.5", PortRange: "80", Protocol: tc.protocol},
+				tc.cfg,
+			)
+			// An explicit binary path keeps NewScanner from looking nmap up in PATH; nothing is executed.
+			sc, err := nmap.NewScanner(append(opts, nmap.WithBinaryPath("nmap"))...)
+			if err != nil {
+				t.Fatalf("NewScanner: %v", err)
+			}
+			args := sc.Args()
+			if !slices.Contains(args, tc.wantScan) {
+				t.Fatalf("args %v: want scan type %s", args, tc.wantScan)
+			}
+			if got := slices.Contains(args, "--privileged"); got != tc.wantPrivileged {
+				t.Fatalf("args %v: --privileged present=%v, want %v", args, got, tc.wantPrivileged)
+			}
+		})
 	}
 }
 

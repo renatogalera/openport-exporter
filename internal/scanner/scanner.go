@@ -622,16 +622,31 @@ func RunImmediateScan(
 
 // createNmapScanner builds an Nmap scanner with exclusive TCP or UDP mode (never both).
 func createNmapScanner(task ScanTask, cfg *cfgpkg.Config, _ context.Context) (*nmap.Scanner, error) {
+	sc, err := nmap.NewScanner(nmapScanOptions(task, cfg)...)
+	if err != nil {
+		return nil, fmt.Errorf("create nmap scanner: %w", err)
+	}
+	return sc, nil
+}
+
+// nmapScanOptions translates a scan task and its effective config into Nmap options.
+func nmapScanOptions(task ScanTask, cfg *cfgpkg.Config) []nmap.Option {
 	scannerOptions := []nmap.Option{
 		nmap.WithTargets(task.Target),
 		nmap.WithPorts(task.PortRange),
 	}
-	// Exclusive protocol selection
+	// Exclusive protocol selection.
+	//
+	// SYN and UDP scans need raw sockets. Nmap only treats uid 0 as privileged, so
+	// a non-root process that holds CAP_NET_RAW (file capability on nmap in the
+	// container image, AmbientCapabilities under systemd) must pass --privileged,
+	// otherwise Nmap quits with "requires root privileges". Running as root is
+	// unaffected.
 	if cfg.Scanning.UDPScan || strings.ToLower(task.Protocol) == "udp" {
-		scannerOptions = append(scannerOptions, nmap.WithUDPScan())
+		scannerOptions = append(scannerOptions, nmap.WithUDPScan(), nmap.WithPrivileged())
 	} else {
 		if cfg.UseSYNScanEnabled() {
-			scannerOptions = append(scannerOptions, nmap.WithSYNScan())
+			scannerOptions = append(scannerOptions, nmap.WithSYNScan(), nmap.WithPrivileged())
 		} else {
 			scannerOptions = append(scannerOptions, nmap.WithConnectScan())
 		}
@@ -692,12 +707,7 @@ func createNmapScanner(task ScanTask, cfg *cfgpkg.Config, _ context.Context) (*n
 	if cfg.Scanning.DisableHostDiscovery {
 		scannerOptions = append(scannerOptions, nmap.WithSkipHostDiscovery())
 	}
-
-	sc, err := nmap.NewScanner(scannerOptions...)
-	if err != nil {
-		return nil, fmt.Errorf("create nmap scanner: %w", err)
-	}
-	return sc, nil
+	return scannerOptions
 }
 
 // splitIntoSubnets splits a target (IP or CIDR) into smaller subnets based on maxCIDRSize.
