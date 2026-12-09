@@ -1,14 +1,9 @@
 # Stage 1: Build the application
-FROM golang:1.27.0-bookworm@sha256:ded31c68586d2e49e760acc2e65a884b23d032e9bbbed0ae0c55abd3fcaf4452 AS builder
+FROM golang:1.27.5-trixie@sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001 AS builder
 ARG VERSION=""
 ARG REVISION=""
 ARG BRANCH=""
 ARG DATE=""
-
-# Install necessary packages including libpcap-dev
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends libpcap-dev \
-    && rm -rf /var/lib/apt/lists/*
 
 # Set the working directory inside the container
 WORKDIR /app
@@ -29,11 +24,16 @@ RUN go build -ldflags "-s -w \
     -o openport-exporter .
 
 # Stage 2: Create the final image with the binary
-FROM debian:bookworm-20260824-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171
+# Keep the runtime on the same Debian release as the builder: the binary links
+# against the builder's glibc.
+FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
-# Install necessary packages including libpcap-dev
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libpcap-dev nmap libcap2-bin \
+# Apply pending Debian security updates, then install runtime packages only.
+# nmap pulls in the libpcap runtime library; headers (libpcap-dev) are not needed
+# at runtime and would drag linux-libc-dev/libc6-dev into the image.
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends nmap libcap2-bin \
     && rm -rf /var/lib/apt/lists/*
 
 # Set environment variables
